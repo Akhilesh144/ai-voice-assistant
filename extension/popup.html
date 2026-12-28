@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>JARVIS Bridge</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f1115;
+      color: #e5e7eb;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0 0 6px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    p {
+      font-size: 12px;
+      color: #9ca3af;
+      line-height: 1.5;
+      margin: 0 0 12px;
+    }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #171a21;
+      border: 1px solid #262b36;
+      margin-bottom: 12px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+    button {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid #2f3542;
+      border-radius: 8px;
+      background: #1f242e;
+      color: #f3f4f6;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    button:hover { background: #2a303d; }
+  </style>
+</head>
+<body>
+  <h1>JARVIS Bridge</h1>
+  <div class="status"><span class="dot"></span><span>Extension active &amp; ready</span></div>
+  <p>Enables voice control for tabs, navigation, scrolling, and reading webpage content from <strong>http://localhost:8000</strong>.</p>
+  <button id="openJarvis">Open JARVIS</button>
+  <script src="popup.js"></script>
+</body>
+</html>

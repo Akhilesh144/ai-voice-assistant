@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S.</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- 3D WebGL (Three.js) & Multimodal Libraries -->
+    <script defer src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/styles/github-dark.min.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/highlight.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+
+    <link rel="stylesheet" href="/static/styles.css?v=9">
+</head>
+
+<body>
+    <div class="hud-bg" aria-hidden="true"></div>
+
+    <div class="app" id="app" data-state="idle" data-chat-open="false">
+        <!-- Slim Top HUD Strip -->
+        <header class="topbar">
+            <div class="tb-left">
+                <span class="tb-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="tb-brand">J.A.R.V.I.S</span>
+            </div>
+
+            <div class="tb-center">
+                <button class="tb-tab active" data-panel="hud">HUD</button>
+                <button class="tb-tab" data-panel="chat">Chat <span class="tb-badge" id="msgCountBadge">0</span></button>
+                <button class="tb-tab" data-panel="notes">Notes <span class="tb-badge" id="notesBadge">0</span></button>
+            </div>
+
+            <div class="tb-right">
+                <select id="langSelect" class="lang-select" aria-label="Language">
+                    <option value="auto">AUTO</option>
+                    <option value="en-IN">EN</option>
+                    <option value="te-IN">తెలుగు</option>
+                    <option value="hi-IN">हिन्दी</option>
+                    <option value="ta-IN">தமிழ்</option>
+                    <option value="kn-IN">ಕನ್ನಡ</option>
+                    <option value="ml-IN">മലയാളം</option>
+                    <option value="bn-IN">বাংলা</option>
+                    <option value="mr-IN">मराठी</option>
+                    <option value="ur-IN">اردو</option>
+                    <option value="fr-FR">FR</option>
+                    <option value="es-ES">ES</option>
+                    <option value="ja-JP">JA</option>
+                    <option value="ko-KR">KO</option>
+                    <option value="de-DE">DE</option>
+                </select>
+                <span class="tb-clock" id="topClock">MON, DEC 28  00:00:00</span>
+            </div>
+        </header>
+
+        <!-- Main HUD Grid (Matches Uploaded Reference Layout) -->
+        <main class="hud-grid" id="hudView">
+            <!-- LEFT COLUMN: Clock, World Map, Voice Control Disc -->
+            <aside class="hud-col left-col">
+                <div class="clock-block">
+                    <div class="big-clock">
+                        <span id="clockHM">00:00</span>
+                        <sup id="clockSec">00</sup>
+                    </div>
+                    <div class="big-date" id="clockDate">MONDAY, DECEMBER 28</div>
+                </div>
+
+                <!-- Holographic World Map Panel -->
+                <div class="hud-card map-card">
+                    <svg class="world-map" viewBox="0 0 360 175" aria-label="Location Map">
+                        <defs>
+                            <pattern id="mapGrid" width="16" height="16" patternUnits="userSpaceOnUse">
+                                <path d="M 16 0 L 0 0 0 16" fill="none" stroke="rgba(34,211,238,0.08)" stroke-width="0.6"/>
+                            </pattern>
+                        </defs>
+                        <rect width="360" height="175" fill="url(#mapGrid)"/>
+                        <!-- Simplified Continents Silhouette in HUD Cyan -->
+                        <g fill="rgba(34,211,238,0.22)" stroke="rgba(34,211,238,0.5)" stroke-width="0.7">
+                            <!-- North America -->
+                            <path d="M22,38 L66,24 L98,32 L106,52 L88,72 L78,86 L62,82 L50,64 L32,62 Z"/>
+                            <!-- South America -->
+                            <path d="M84,96 L108,104 L118,128 L104,158 L92,150 L82,120 Z"/>
+                            <!-- Europe -->
+                            <path d="M164,34 L198,28 L206,48 L190,62 L166,58 Z"/>
+                            <!-- Africa -->
+                            <path d="M162,68 L202,66 L216,90 L204,132 L184,144 L170,116 L158,88 Z"/>
+                            <!-- Asia -->
+                            <path d="M206,26 L284,24 L318,46 L306,76 L278,88 L252,102 L236,86 L212,72 Z"/>
+                            <!-- India highlight -->
+                            <path d="M244,74 L260,74 L254,102 L246,100 Z" fill="rgba(34,211,238,0.42)"/>
+                            <!-- Australia -->
+                            <path d="M286,118 L322,114 L330,138 L302,148 L286,136 Z"/>
+                        </g>
+                        <!-- Radar ping on India/configured location -->
+                        <circle id="mapPingRing" cx="251" cy="88" r="7" fill="none" stroke="#22d3ee" stroke-width="1" opacity="0.7">
+                            <animate attributeName="r" values="3;16;3" dur="3s" repeatCount="indefinite"/>
+                            <animate attributeName="opacity" values="0.9;0;0.9" dur="3s" repeatCount="indefinite"/>
+                        </circle>
+                        <circle id="mapPingDot" cx="251" cy="88" r="2.6" fill="#22d3ee"/>
+                    </svg>
+                    <div class="map-coords">
+                        <div><span>LAT:</span> <strong id="hudLat">17.3850 N</strong></div>
+                        <div><span>LNG:</span> <strong id="hudLng">78.4867 E</strong></div>
+                        <div><span>LOC:</span> <strong id="hudLoc">HYDERABAD</strong></div>
+                    </div>
+                </div>
+
+                <!-- Bottom-Left Voice Control Module (matches reference circular disc aesthetic) -->
+                <div class="voice-module">
+                    <div class="voice-disc-wrap">
+                        <div class="voice-disc" id="voiceDisc">
+                            <canvas id="miniWave" width="84" height="84" aria-hidden="true"></canvas>
+                        </div>
+                    </div>
+                    <div class="hud-card voice-panel">
+                        <div class="vp-title" id="vpTitle">Voice Engine</div>
+                        <div class="vp-sub" id="vpSub">Say "Hey Jarvis"</div>
+                        <div class="vp-controls">
+                            <button class="vp-btn" id="wakeBtn" aria-pressed="false" title="Toggle Wake Word">WAKE</button>
+                            <button class="vp-btn primary" id="listenBtn" aria-label="Listen">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                            </button>
+                            <button class="vp-btn danger" id="stopBtn" title="Stop (Esc)">STOP</button>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- CENTER COLUMN: 3D Holographic J.A.R.V.I.S. Core + Reticle -->
+            <section class="hud-col center-col">
+                <div class="reticle-stage" id="coreClickArea" role="button" tabindex="0" aria-label="Activate J.A.R.V.I.S.">
+                    <!-- SVG Technical Reticle Rings (matching screenshot) -->
+                    <svg class="reticle-svg" viewBox="0 0 420 420" aria-hidden="true">
+                        <circle cx="210" cy="210" r="196" fill="none" stroke="rgba(34,211,238,0.16)" stroke-width="1" stroke-dasharray="3 7"/>
+                        <circle cx="210" cy="210" r="176" fill="none" stroke="rgba(34,211,238,0.28)" stroke-width="1.2"/>
+                        <path class="arc-spin-1" d="M 210 34 A 176 176 0 0 1 350 105" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round"/>
+                        <circle cx="210" cy="210" r="146" fill="none" stroke="rgba(200,209,220,0.22)" stroke-width="1"/>
+                        <path class="arc-spin-2" d="M 80 278 A 146 146 0 0 0 286 334" fill="none" stroke="rgba(34,211,238,0.7)" stroke-width="1.8" stroke-linecap="round"/>
+                        <circle cx="210" cy="210" r="118" fill="none" stroke="rgba(34,211,238,0.18)" stroke-width="1" stroke-dasharray="14 8"/>
+                    </svg>
+
+                    <!-- Three.js 3D Spherical AI Core -->
+                    <div class="core-3d-canvas" id="core3d"></div>
+                    <canvas class="core-fallback hidden" id="coreFallback" width="320" height="320"></canvas>
+
+                    <!-- Center Wordmark -->
+                    <div class="core-wordmark">J.A.R.V.I.S.</div>
+                </div>
+
+                <!-- State Pill -->
+                <div class="state-pill" id="statePill">
+                    <span class="pill-dot"></span>
+                    <span id="stateLabel">STANDBY</span>
+                </div>
+                <div class="wake-hint" id="liveTranscript">TAP TO WAKE · OR SAY "HEY JARVIS"</div>
+            </section>
+
+            <!-- RIGHT COLUMN: System Status + Environment / Active Task -->
+            <aside class="hud-col right-col">
+                <div class="hud-card sys-card">
+                    <div class="card-head">
+                        <span class="card-dot"></span>
+                        <span>SYSTEM STATUS</span>
+                    </div>
+
+                    <div class="metric-row">
+                        <div class="metric-top"><span>CPU load</span><strong id="sysCpuVal">--%</strong></div>
+                        <div class="seg-bar" id="sysCpuBar"></div>
+                    </div>
+
+                    <div class="metric-row">
+                        <div class="metric-top"><span>Memory</span><strong id="sysMemVal">--%</strong></div>
+                        <div class="seg-bar" id="sysMemBar"></div>
+                    </div>
+
+                    <div class="metric-row">
+                        <div class="metric-top"><span>Core temp</span><strong id="sysTempBarVal">--°C</strong></div>
+                        <div class="seg-bar" id="sysTempBar"></div>
+                    </div>
+
+                    <div class="sys-footer">
+                        <div><span>Uptime</span><strong id="sysUptime">00:00:00</strong></div>
+                        <div><span>Processes</span><strong id="sysProcs">--</strong></div>
+                        <div><span>Temp</span><strong id="sysTemp">-- °C</strong></div>
+                    </div>
+                </div>
+
+                <!-- Bottom-Right Weather / Active Task Card -->
+                <div class="hud-card env-card">
+                    <div class="env-top">
+                        <div>
+                            <div class="env-name" id="envCity">Hyderabad</div>
+                            <div class="env-sub" id="envDesc">Live Weather</div>
+                        </div>
+                        <div class="env-big" id="envTemp">--°</div>
+                    </div>
+                    <div class="env-mid" id="envTask">Extension: checking…</div>
+                    <div class="env-progress"><div class="env-progress-fill" id="envBar"></div></div>
+                    <div class="env-bottom">
+                        <span>Humidity <strong id="envHum">--%</strong></span>
+                        <span>Wind <strong id="envWind">-- m/s</strong></span>
+                        <span id="envTimer"></span>
+                    </div>
+                </div>
+            </aside>
+        </main>
+
+        <!-- Single Continuous Conversation / Multimodal Panel -->
+        <section class="panel-view hidden" id="chatView">
+            <div class="panel-inner">
+                <div class="panel-head">
+                    <span class="panel-title">J.A.R.V.I.S. SESSION</span>
+                    <div class="panel-actions">
+                        <button class="hud-sm-btn" id="exportBtn">Export</button>
+                        <button class="hud-sm-btn" id="clearSessionBtn">Clear</button>
+                    </div>
+                </div>
+                <!-- Persistent Live Listening & Audio Waveform Bar inside Chat -->
+                <div class="chat-live-bar" id="chatLiveBar">
+                    <span class="clb-dot" id="chatStateDot"></span>
+                    <span class="clb-state" id="chatStateLabel">STANDBY</span>
+                    <canvas id="chatWave" width="220" height="28" aria-label="Real-time audio waveform"></canvas>
+                    <span class="clb-transcript" id="chatLiveTranscript">Say "Hey Jarvis" or click the mic</span>
+                    <button class="hud-sm-btn danger hidden" id="chatStopBtn">STOP</button>
+                </div>
+                <div class="messages" id="messages" aria-live="polite">
+                    <div class="empty-msg" id="emptyMsg">Ask anything, request images, charts, diagrams, code, or control your browser.</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Notes Panel -->
+        <section class="panel-view hidden" id="notesView">
+            <div class="panel-inner">
+                <div class="panel-head">
+                    <span class="panel-title">NOTES &amp; REMINDERS</span>
+                    <button class="hud-sm-btn danger" id="clearNotesBtn">Clear all</button>
+                </div>
+                <form class="note-form" id="noteForm">
+                    <input type="text" id="noteInput" placeholder="Add a note…" required maxlength="500">
+                    <button type="submit" class="hud-sm-btn accent">ADD</button>
+                </form>
+                <div class="notes-list" id="notesList"></div>
+            </div>
+        </section>
+
+        <!-- Bottom Composer Strip (always accessible) -->
+        <footer class="bottom-dock">
+            <button class="hex-btn" id="settingsBtn" title="Settings" aria-label="Settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+
+            <div class="composer">
+                <textarea id="inputBox" rows="1" placeholder="Command J.A.R.V.I.S. or ask for images, charts, code…" aria-label="Command J.A.R.V.I.S."></textarea>
+                <button class="dock-btn" id="dockMicBtn" title="Listen now" aria-label="Listen">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                </button>
+                <button class="dock-btn send" id="sendBtn" aria-label="Send">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+            </div>
+
+            <button class="hex-btn ext-btn" id="extBtn" title="Browser Extension" aria-label="Browser Extension">
+                <span class="ext-dot" id="extDot"></span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            </button>
+        </footer>
+    </div>
+
+    <!-- Full-Screen Image Lightbox -->
+    <div class="lightbox hidden" id="lightbox" role="dialog" aria-modal="true" aria-label="Image Viewer">
+        <button class="lb-close" id="lbClose" aria-label="Close">✕</button>
+        <button class="lb-nav prev" id="lbPrev" aria-label="Previous image">‹</button>
+        <div class="lb-content">
+            <img id="lbImg" src="" alt="">
+            <div class="lb-meta">
+                <div id="lbTitle"></div>
+                <a id="lbSource" href="#" target="_blank" rel="noopener noreferrer"></a>
+            </div>
+        </div>
+        <button class="lb-nav next" id="lbNext" aria-label="Next image">›</button>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-bg hidden" id="settingsModal" role="dialog" aria-modal="true">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>J.A.R.V.I.S. SETTINGS</h3>
+                <button class="hud-sm-btn" id="closeSettingsBtn">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="field">
+                    <label for="setVoice">Neural Voice (Male / Female)</label>
+                    <div class="row-gap">
+                        <select id="setVoice"></select>
+                        <button class="hud-sm-btn" id="previewVoiceBtn" type="button">Preview</button>
+                    </div>
+                </div>
+                <div class="field three-col">
+                    <div>
+                        <label for="setRate">Speed <strong id="rateVal">1.05</strong>x</label>
+                        <input type="range" id="setRate" min="0.6" max="1.6" step="0.05" value="1.05">
+                    </div>
+                    <div>
+                        <label for="setPitch">Pitch <strong id="pitchVal">1.0</strong></label>
+                        <input type="range" id="setPitch" min="0.6" max="1.4" step="0.1" value="1.0">
+                    </div>
+                    <div>
+                        <label for="setVol">Volume <strong id="volVal">100</strong>%</label>
+                        <input type="range" id="setVol" min="0" max="1" step="0.05" value="1">
+                    </div>
+                </div>
+                <div class="field two-col">
+                    <div>
+                        <label for="setCity">Default City</label>
+                        <input type="text" id="setCity" placeholder="Hyderabad">
+                    </div>
+                    <div>
+                        <label for="setSilence">VAD Pause <strong id="silenceVal">1.5</strong>s</label>
+                        <input type="range" id="setSilence" min="0.9" max="3.5" step="0.1" value="1.5">
+                    </div>
+                </div>
+                <div class="field row-between"><span>Voice Replies</span><input type="checkbox" id="setAutoTts"></div>
+                <div class="field row-between"><span>Sound Effects</span><input type="checkbox" id="setSfx"></div>
+                <div class="field row-between"><span>3D WebGL Core (uncheck for Lite)</span><input type="checkbox" id="set3dCore"></div>
+                <div class="field row-between"><span>Auto Image Search on visual topics</span><input type="checkbox" id="setAutoImg"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Extension Modal -->
+    <div class="modal-bg hidden" id="extModal" role="dialog" aria-modal="true">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>BROWSER EXTENSION</h3>
+                <button class="hud-sm-btn" id="closeExtBtn">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="muted-copy" id="extModalStatus">Install the extension to control tabs, click elements, scroll, and read webpages.</p>
+                <ol class="ext-steps">
+                    <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code></li>
+                    <li>Enable <strong>Developer mode</strong></li>
+                    <li>Click <strong>Load unpacked</strong> → select <code>extension/</code></li>
+                    <li>Refresh this page</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirm Modal -->
+    <div class="modal-bg hidden" id="confirmModal" role="dialog" aria-modal="true">
+        <div class="modal">
+            <div class="modal-head">
+                <h3>CONFIRM ACTION</h3>
+                <button class="hud-sm-btn" id="closeConfirmBtn">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="muted-copy" id="confirmText">Allow J.A.R.V.I.S. to execute this action?</p>
+                <div class="modal-actions">
+                    <button class="hud-sm-btn" id="confirmCancel">Cancel</button>
+                    <button class="hud-sm-btn accent" id="confirmOk">Allow</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+
+    <script defer src="/static/jarvis3d.js?v=9"></script>
+    <script defer src="/static/app.js?v=9"></script>
+</body>
+
+</html>

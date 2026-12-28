@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+python-dotenv
+google-generativeai
+requests
+wikipedia
+pyttsx3
+SpeechRecognition
+PyAudio
+edge-tts
