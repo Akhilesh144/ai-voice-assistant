@@ -9,7 +9,7 @@ window.addEventListener('message', (event) => {
 
   if (msg.type === 'PING') {
     window.postMessage(
-      { source: 'JARVIS_EXTENSION', type: 'PONG', version: '2.0.0', id: msg.id },
+      { source: 'JARVIS_EXTENSION', type: 'PONG', version: '2.1.0', id: msg.id },
       window.location.origin
     );
     return;
@@ -31,7 +31,7 @@ window.addEventListener('message', (event) => {
 
 function announce() {
   window.postMessage(
-    { source: 'JARVIS_EXTENSION', type: 'READY', version: '2.0.0' },
+    { source: 'JARVIS_EXTENSION', type: 'READY', version: '2.1.0' },
     window.location.origin
   );
 }

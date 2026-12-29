@@ -1,7 +1,14 @@
 import json
 from typing import List, Dict, Optional, Generator
 import requests
+from requests.adapters import HTTPAdapter
 from config import GEMINI_API_KEY, GEMINI_MODEL
+
+# Persistent HTTP session with connection pooling — eliminates TCP+TLS handshake per turn
+_SESSION = requests.Session()
+_ADAPTER = HTTPAdapter(pool_connections=10, pool_maxsize=10, max_retries=0)
+_SESSION.mount("https://", _ADAPTER)
+_SESSION.mount("http://", _ADAPTER)
 
 BASE_SYSTEM_INSTRUCTION = (
     "You are JARVIS — an intelligent, fast, calm, multimodal personal AI voice assistant. "
@@ -124,7 +131,7 @@ def send_to_gemini(
 
     for model_name in models_to_try:
         try:
-            resp = requests.post(
+            resp = _SESSION.post(
                 f"{GEMINI_API_BASE}/{model_name}:generateContent",
                 params={"key": GEMINI_API_KEY},
                 json=payload,
@@ -173,7 +180,7 @@ def stream_gemini(
 
     for model_name in models_to_try:
         try:
-            resp = requests.post(
+            resp = _SESSION.post(
                 f"{GEMINI_API_BASE}/{model_name}:streamGenerateContent",
                 params={"key": GEMINI_API_KEY, "alt": "sse"},
                 json=payload,

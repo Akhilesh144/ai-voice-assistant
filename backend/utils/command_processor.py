@@ -207,6 +207,9 @@ def try_local_command(
 ) -> Optional[dict]:
     """Handle instant local/browser commands without calling Gemini. Returns None if AI should handle it."""
     raw = text.strip()
+    # Strip leading wake phrase so "Hey JARVIS, open Gmail" runs instantly without calling Gemini
+    raw = re.sub(r"^(?:hey|hi|ok|okay)\s+jarvis[,.\s]+", "", raw, flags=re.I).strip()
+    raw = re.sub(r"^(?:హే\s*జార్విస్|జార్విస్)[,.\s]+", "", raw).strip()
     t = raw.lower().rstrip("?.!")
 
     # Voice Gender / Language Switching Commands
@@ -323,15 +326,39 @@ def try_local_command(
             browser_action=res["browser_action"],
         )
 
-    # Open websites or desktop apps
-    if m := re.search(r"^open ([a-z0-9.\- /]+)$", t):
+    # Multilingual / Tenglish / Hinglish "open" and "switch" commands
+    if m := re.search(r"^(.+?)\s+(?:ki|ku|ko)\s+switch\s+(?:avvu|avvandi|cheyyi|cheyi|karo)$", t):
+        target = m[1].strip()
+        res = auto.open_site(target, allow_web_lookup=False)
+        match_hint = res["browser_action"]["match"] if res.get("browser_action") else None
+        return _r(
+            f"Switching to {target}.",
+            "browser",
+            browser_action={"type": "switch_tab", "query": target, "match": match_hint},
+        )
+    if m := re.search(r"^(.+?)\s+(?:కి|కు)\s+(?:స్విచ్\s*అవ్వు|స్విచ్\s*అవ్వండి|వెళ్ళు)$", t):
+        target = m[1].strip()
+        return _r(f"Switching to {target}.", "browser", browser_action={"type": "switch_tab", "query": target})
+    if m := re.search(r"^(.+?)\s+(?:open\s+(?:cheyyi|cheyi|chey|cheyandi|karo|kardo)|kholo|teeyu|ఓపెన్\s*చేయి|ఓపెన్\s*చేయండి|తెరువు)$", t):
         target = m[1].strip()
         if target in auto.APPS:
             res = auto.open_app(target)
             return _r(res["text"], "app")
         res = auto.open_site(target)
-        if res["url"]:
+        return _r(res["text"], "website", url=res["url"], url_label=res["label"], browser_action=res["browser_action"])
+
+    # Open websites (all 27 Google apps + popular + domain + web lookup) or desktop apps
+    if m := re.search(r"^open\s+(?:the\s+)?(.+)$", t):
+        target = m[1].strip()
+        if target in auto.APPS:
+            res = auto.open_app(target)
+            return _r(res["text"], "app")
+        res = auto.open_site(target)
+        if res["url"] or target in auto.SITES:
             return _r(res["text"], "website", url=res["url"], url_label=res["label"], browser_action=res["browser_action"])
+        # If target looks like a website request (not a sentence), ask for clarification
+        if len(target.split()) <= 3:
+            return _r(res["text"], "website")
 
     # Timers
     if timer := _parse_timer(t):

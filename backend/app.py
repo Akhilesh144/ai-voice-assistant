@@ -101,6 +101,13 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
+@app.get("/api/warmup")
+async def api_warmup():
+    """Pre-warm voice catalog and avoid cold-start delays before first user turn."""
+    catalog = await get_voices_catalog()
+    return {"success": True, "voices_loaded": len(catalog), "status": "warm"}
+
+
 @app.post("/api/chat/stream")
 def chat_stream(body: Msg):
     """Stream instant local commands or live Gemini SSE tokens for minimal latency."""
@@ -147,7 +154,11 @@ def chat_stream(body: Msg):
     return StreamingResponse(
         event_gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -217,7 +228,8 @@ async def api_tts_stream(
         stream_speech(clean, lang=lang, voice=chosen, gender=gender, rate=rate, pitch=pitch),
         media_type="audio/mpeg",
         headers={
-            "Cache-Control": "no-store",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
             "X-Voice-Used": chosen,
             "X-Voice-Gender-Matched": "true" if gender_matched else "false",

@@ -56,6 +56,7 @@
 
     // Browser extension bridge
     let extensionConnected = false;
+    let extensionVersion = '';
     let extReqCounter = 0;
     const extPending = new Map();
 
@@ -552,8 +553,45 @@
         playbackGain.gain.value = Number(settings.volume ?? 1.0);
     }
 
+    function buildTtsUrl(text, shortLang) {
+        const wantGender = settings.voiceGender || 'Male';
+        const preferredVoice = (settings.voice && settings.voice.startsWith(shortLang + '-')) ? settings.voice : '';
+        const params = new URLSearchParams({
+            text,
+            lang: shortLang,
+            voice: preferredVoice,
+            gender: wantGender,
+            rate: String(Number(settings.rate) || 1.05),
+            pitch: String(Number(settings.pitch) || 1.0),
+        });
+        return `/api/tts/stream?${params.toString()}`;
+    }
+
+    function createPrefetchItem(text, myTtsGen) {
+        const shortLang = detectShortLang(text);
+        const url = buildTtsUrl(text, shortLang);
+        const ctrl = new AbortController();
+        const item = { text, shortLang, url, ctrl, objectUrl: null, ready: null };
+        // Start downloading audio immediately in parallel while earlier sentences play!
+        item.ready = fetch(url, { signal: ctrl.signal })
+            .then(async (res) => {
+                if (!res.ok) return null;
+                const blob = await res.blob();
+                if (myTtsGen !== ttsGen || !blob.size) return null;
+                item.objectUrl = URL.createObjectURL(blob);
+                return item.objectUrl;
+            })
+            .catch(() => null);
+        return item;
+    }
+
     function clearTtsQueue() {
         ttsGen++;
+        // Abort all in-flight prefetches and release blob URLs immediately!
+        for (const item of ttsQueue) {
+            try { item.ctrl?.abort(); } catch {}
+            if (item.objectUrl) { try { URL.revokeObjectURL(item.objectUrl); } catch {} }
+        }
         ttsQueue = [];
         ttsActive = false;
         currentSpokenText = '';
@@ -568,11 +606,14 @@
         if ('speechSynthesis' in window) speechSynthesis.cancel();
     }
 
-    function enqueueSpeech(sentence) {
+    function enqueueSpeech(sentence, turnT0 = null) {
         if (!settings.autoTts) return;
         const clean = cleanForSpeech(sentence);
         if (!clean || clean.length < 2) return;
-        ttsQueue.push(clean);
+        const item = ttsActive
+            ? createPrefetchItem(clean, ttsGen) // parallel prefetch while current chunk plays!
+            : { text: clean, shortLang: detectShortLang(clean), url: buildTtsUrl(clean, detectShortLang(clean)), ctrl: null, objectUrl: null, ready: null, turnT0 };
+        ttsQueue.push(item);
         if (!ttsActive) pumpTtsQueue();
     }
 
@@ -597,23 +638,21 @@
         return { voice: null, matchedGender: false };
     }
 
-    async function playOneSentence(text, myTtsGen) {
-        const shortLang = detectShortLang(text);
+    async function playQueueItem(item, myTtsGen) {
+        const { text, shortLang, url } = item;
         const wantGender = settings.voiceGender || 'Male';
-        const preferredVoice = (settings.voice && settings.voice.startsWith(shortLang + '-')) ? settings.voice : '';
+        let srcUrl = url;
 
-        // 1. Streaming Neural TTS via GET /api/tts/stream (honors BOTH language & selected gender!)
+        if (item.ready) {
+            const prefetched = await item.ready;
+            if (myTtsGen !== ttsGen) return;
+            if (prefetched) srcUrl = prefetched;
+        }
+
+        // 1. Streaming MP3 playback (instant first chunk OR pre-buffered blob = 0ms gap!)
         try {
             ensurePlaybackGraph();
-            const params = new URLSearchParams({
-                text,
-                lang: shortLang,
-                voice: preferredVoice,
-                gender: wantGender,
-                rate: String(Number(settings.rate) || 1.05),
-                pitch: String(Number(settings.pitch) || 1.0),
-            });
-            const streamUrl = `/api/tts/stream?${params.toString()}`;
+            const isPrefetched = Boolean(item.objectUrl && srcUrl === item.objectUrl);
 
             const played = await new Promise((resolve) => {
                 let settled = false;
@@ -623,25 +662,30 @@
                     settled = true;
                     clearTimeout(ttfbTimer);
                     if (ttsAudio) ttsAudio.onplaying = ttsAudio.onended = ttsAudio.onerror = null;
+                    if (item.objectUrl) { try { URL.revokeObjectURL(item.objectUrl); } catch {} item.objectUrl = null; }
                     resolve(ok);
                 };
+                // Tight 1.8s TTFB budget for live stream so slow neural handshakes never stall audio
                 const ttfbTimer = setTimeout(() => {
                     if (!started) {
                         try { ttsAudio.pause(); ttsAudio.removeAttribute('src'); ttsAudio.load(); } catch {}
                         finish(false);
                     }
-                }, 2600);
+                }, isPrefetched ? 3000 : 1800);
 
                 ttsAudio.onplaying = () => {
                     started = true;
                     clearTimeout(ttfbTimer);
                     if (myTtsGen !== ttsGen) { finish(false); return; }
+                    if (item.turnT0) {
+                        console.debug(`[JARVIS latency] TTFA=${Math.round(performance.now() - item.turnT0)}ms`);
+                    }
                     setState('speaking');
                     if (wakeArmed && !recognition) startWakeMode();
                 };
                 ttsAudio.onended = () => finish(true);
                 ttsAudio.onerror = () => finish(false);
-                ttsAudio.src = streamUrl;
+                ttsAudio.src = srcUrl;
                 ttsAudio.play().catch(() => finish(false));
             });
 
@@ -667,7 +711,13 @@
             u.rate = Number(settings.rate) || 1.05;
             u.pitch = Number(settings.pitch) || 1.0;
             u.volume = Number(settings.volume ?? 1.0);
-            u.onstart = () => { setState('speaking'); if (wakeArmed && !recognition) startWakeMode(); };
+            u.onstart = () => {
+                if (item.turnT0) {
+                    console.debug(`[JARVIS latency] TTFA(fallback)=${Math.round(performance.now() - item.turnT0)}ms`);
+                }
+                setState('speaking');
+                if (wakeArmed && !recognition) startWakeMode();
+            };
             u.onend = u.onerror = () => resolve();
             speechSynthesis.speak(u);
         });
@@ -678,9 +728,9 @@
         ttsActive = true;
         const myTtsGen = ttsGen;
         while (ttsQueue.length && ttsActive && myTtsGen === ttsGen) {
-            const text = ttsQueue.shift();
-            currentSpokenText = text;
-            await playOneSentence(text, myTtsGen);
+            const item = ttsQueue.shift();
+            currentSpokenText = item.text;
+            await playQueueItem(item, myTtsGen);
         }
         if (myTtsGen !== ttsGen) return;
         ttsActive = false;
@@ -939,6 +989,8 @@
         if (wakeArmed && !recognition) startWakeMode();
 
         let streamMsg = null, domRef = null, accumulated = '', spokenIdx = 0, pendingLinks = null;
+        const turnT0 = performance.now();
+        let loggedTtft = false;
 
         try {
             const langCode = settings.lang === 'auto' ? 'auto' : settings.lang.split('-')[0];
@@ -974,6 +1026,10 @@
                         // Fire async image search — NEVER blocks voice response!
                         attachImageGallery(domRef.bubble, ev.query);
                     } else if (ev.type === 'delta') {
+                        if (!loggedTtft) {
+                            loggedTtft = true;
+                            console.debug(`[JARVIS latency] TTFT=${Math.round(performance.now() - turnT0)}ms`);
+                        }
                         if (!streamMsg) {
                             streamMsg = { role: 'assistant', content: '', ts: Date.now() };
                             domRef = appendMessageDOM(streamMsg);
@@ -986,14 +1042,14 @@
                         const insideFence = (accumulated.match(/```/g) || []).length % 2 === 1;
                         if (!insideFence) {
                             const slice = accumulated.slice(spokenIdx);
-                            // Speak on first sentence boundary OR early clause boundary (>= 28 chars) to eliminate delay!
-                            const boundaryRe = spokenIdx === 0 && slice.length >= 28
+                            // Start speaking on the first natural phrase (>= 18 chars) — no waiting for full reply!
+                            const boundaryRe = spokenIdx === 0 && slice.length >= 18
                                 ? /[.!?।,;:]\s/
                                 : /[.!?।]\s/;
                             const m = slice.match(boundaryRe);
                             if (m) {
                                 const end = spokenIdx + m.index + 1;
-                                enqueueSpeech(accumulated.slice(spokenIdx, end));
+                                enqueueSpeech(accumulated.slice(spokenIdx, end), spokenIdx === 0 ? turnT0 : null);
                                 spokenIdx = end;
                             }
                         }
@@ -1067,7 +1123,7 @@
             }
             const extRes = await runExtensionAction(act);
             if (extRes?.notInstalled) {
-                if (act.type === 'open_url' && act.url) {
+                if ((act.type === 'open_url' || act.type === 'open_or_switch') && act.url) {
                     window.open(act.url, '_blank', 'noopener');
                     const m = { role: 'assistant', content: data.response, links: data.links, ts: Date.now() };
                     conversation.push(m); appendMessageDOM(m); enqueueSpeech(data.response);
@@ -1079,8 +1135,12 @@
                 return;
             }
             if (!extRes?.ok) {
-                const m = { role: 'assistant', content: extRes?.error || 'Browser action failed.', error: true, ts: Date.now() };
-                conversation.push(m); appendMessageDOM(m); returnToStandby(); return;
+                // If an outdated extension (v1.x) rejects open_or_switch, tell the user clearly AND don't falsely claim success!
+                const errText = (extRes?.error || '').includes('Unsupported browser action: open_or_switch')
+                    ? 'Your Chrome extension is outdated. Open chrome://extensions, click Reload on "JARVIS Browser Control Bridge" (v2.1.0), then refresh this page.'
+                    : (extRes?.error || 'Browser action failed.');
+                const m = { role: 'assistant', content: errText, error: true, ts: Date.now() };
+                conversation.push(m); appendMessageDOM(m); enqueueSpeech(errText); returnToStandby(); return;
             }
             if (act.type === 'read_page') {
                 if (act.summarize) { await sendMessage(`Summarize "${extRes.title}" concisely.`, extRes.text); return; }
@@ -1108,9 +1168,13 @@
         if (!m || m.source !== 'JARVIS_EXTENSION') return;
         if (m.type === 'READY' || m.type === 'PONG') {
             extensionConnected = true;
+            extensionVersion = m.version || '1.0.0';
             $('extDot').classList.add('connected');
-            $('envTask').textContent = 'Extension: CONNECTED';
-            $('extModalStatus').textContent = 'Browser Extension connected.';
+            const outdated = extensionVersion.startsWith('1.');
+            $('envTask').textContent = outdated ? `Extension v${extensionVersion} (RELOAD)` : `Extension v${extensionVersion}`;
+            $('extModalStatus').textContent = outdated
+                ? `Extension v${extensionVersion} is outdated. Open chrome://extensions and click Reload to update to v2.1.0.`
+                : `Browser Extension v${extensionVersion} connected.`;
         } else if (m.type === 'ACTION_RESULT' && extPending.has(m.id)) {
             const { resolve } = extPending.get(m.id);
             extPending.delete(m.id); resolve(m.result);
@@ -1344,6 +1408,7 @@
         });
 
         window.postMessage({ source: 'JARVIS_APP', type: 'PING', id: 0 }, window.location.origin);
+        fetch('/api/warmup').catch(() => {});
         loadNotes();
         loadVoiceCatalog();
     }

@@ -86,13 +86,97 @@ async function activateAndVerify(tab) {
   return { ok, tab: verified };
 }
 
+const VALID_ACTIONS = new Set([
+  'open_or_switch',
+  'open_url',
+  'new_tab',
+  'list_tabs',
+  'switch_window',
+  'switch_tab',
+  'close_tab',
+  'reload',
+  'back',
+  'forward',
+  'scroll',
+  'click',
+  'read_page',
+]);
+
+function isSafeHttpUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 async function handleAction(action) {
-  if (!action || !action.type) {
+  if (!action || typeof action !== 'object' || !action.type) {
     return { ok: false, error: 'Missing browser action type.' };
+  }
+  if (!VALID_ACTIONS.has(action.type)) {
+    return { ok: false, error: `Unsupported browser action: ${action.type}` };
   }
 
   switch (action.type) {
+    case 'open_or_switch': {
+      // Query ALL open tabs across ALL accessible windows — no cache, no history!
+      const allTabs = await getAllTabsSorted();
+      const matchKey = (action.match || '').toLowerCase().trim();
+      const query = (action.query || action.label || '').toLowerCase().trim();
+
+      let existing = null;
+      if (matchKey) {
+        existing = allTabs.find((t) => {
+          const u = getTabEffectiveUrl(t).toLowerCase();
+          return u.includes(matchKey);
+        });
+      }
+      if (!existing && query && !matchKey.includes('/')) {
+        const scored = allTabs
+          .map((t) => ({ tab: t, score: scoreTabMatch(t, query) }))
+          .filter((x) => x.score >= 50)
+          .sort((a, b) => b.score - a.score);
+        existing = scored[0]?.tab || null;
+      }
+
+      if (existing) {
+        const { ok, tab: verified } = await activateAndVerify(existing);
+        if (!ok) {
+          return { ok: false, error: `Found ${action.label || query}, but could not activate its tab.` };
+        }
+        return {
+          ok: true,
+          reused: true,
+          tabId: verified.id,
+          windowId: verified.windowId,
+          message: `Switched to existing tab: ${action.label || tabLabel(verified)}.`,
+        };
+      }
+
+      // Not open anywhere — validate URL, create a new tab, and verify!
+      if (!action.url || !isSafeHttpUrl(action.url)) {
+        return { ok: false, error: `Invalid or missing URL to open ${action.label || query}.` };
+      }
+      const created = await chrome.tabs.create({ url: action.url, active: true });
+      const verified = await chrome.tabs.get(created.id);
+      if (!verified) {
+        return { ok: false, error: `Failed to open ${action.label || action.url}.` };
+      }
+      return {
+        ok: true,
+        reused: false,
+        tabId: verified.id,
+        windowId: verified.windowId,
+        message: `Opened ${action.label || tabLabel(verified)}.`,
+      };
+    }
+
     case 'open_url': {
+      if (!action.url || !isSafeHttpUrl(action.url)) {
+        return { ok: false, error: 'Invalid URL for open_url action.' };
+      }
       const tab = await chrome.tabs.create({ url: action.url, active: true });
       const verified = await chrome.tabs.get(tab.id);
       return { ok: true, message: `Opened ${tabLabel(verified)}.`, tabId: tab.id };
