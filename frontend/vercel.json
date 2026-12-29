@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/static/:path*",
+      "destination": "/:path*"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://ai-assistant-2t7p.onrender.com/api/:path*"
     }
