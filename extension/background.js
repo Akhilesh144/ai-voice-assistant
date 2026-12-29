@@ -1,15 +1,25 @@
 // JARVIS Browser Control Bridge — Manifest V3 Service Worker
 
+const JARVIS_APP_URLS = [
+  'http://localhost:8000',
+  'http://127.0.0.1:8000',
+  'https://jarvis-ai-assistant-xi-green.vercel.app',
+];
+
+function isJarvisAppUrl(url = '') {
+  return JARVIS_APP_URLS.some((appUrl) => url.startsWith(appUrl));
+}
+
 async function getTargetTab() {
   // Prefer the most recently active non-JARVIS tab so commands like "read this page"
   // and "scroll down" act on the content tab the user is looking at.
   const allTabs = await chrome.tabs.query({ currentWindow: true });
   const active = allTabs.find((t) => t.active);
-  if (active && active.url && !active.url.startsWith('http://localhost:8000') && !active.url.startsWith('http://127.0.0.1:8000')) {
+  if (active && active.url && !isJarvisAppUrl(active.url)) {
     return active;
   }
   const others = allTabs
-    .filter((t) => t.url && /^https?:\/\//.test(t.url) && !t.url.startsWith('http://localhost:8000') && !t.url.startsWith('http://127.0.0.1:8000'))
+    .filter((t) => t.url && /^https?:\/\//.test(t.url) && !isJarvisAppUrl(t.url))
     .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
   return others[0] || active || null;
 }

@@ -1,4 +1,4 @@
-// JARVIS Browser Control Bridge — Content script on localhost:8000
+// JARVIS Browser Control Bridge — content script on local and deployed JARVIS pages
 // Forwards window.postMessage requests from the JARVIS web app to background.js
 
 window.addEventListener('message', (event) => {
