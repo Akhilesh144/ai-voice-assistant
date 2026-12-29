@@ -30,6 +30,9 @@ Open **http://localhost:8000** in Chrome or Edge.
 3. Click **Load unpacked** and choose the `extension/` folder.
 4. Refresh **http://localhost:8000** — the header pill will turn green (**Extension Ready**).
 
+### Cloud Deployment
+`PyAudio` is intentionally not installed by `backend/requirements.txt`: it needs native PortAudio libraries and a cloud server does not have access to your computer's microphone. The `/api/voice` endpoint therefore requires a local environment with PyAudio installed to work; browser-based microphone use should use the frontend's browser speech features instead.
+
 ## Security
 - API keys are stored only in `backend/.env` (gitignored).
 - Never commit `.env` or `backend/data/`.

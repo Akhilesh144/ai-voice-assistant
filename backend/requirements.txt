@@ -6,5 +6,4 @@ requests
 wikipedia
 pyttsx3
 SpeechRecognition
-PyAudio
 edge-tts
