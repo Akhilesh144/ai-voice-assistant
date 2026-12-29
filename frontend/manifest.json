@@ -1,0 +1,19 @@
+{
+  "name": "J.A.R.V.I.S. — AI Voice Assistant",
+  "short_name": "JARVIS",
+  "description": "Multilingual, 3D holographic AI voice assistant with Google app control and real-time voice streaming.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#02050a",
+  "theme_color": "#02050a",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "192x192 512x512 any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

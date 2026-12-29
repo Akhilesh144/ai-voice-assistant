@@ -44,8 +44,20 @@
             this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
             this.camera.position.z = 5.4;
 
-            this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
-            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            this.isLowPerf = Boolean(
+                window.innerWidth <= 768 ||
+                (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+                /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '')
+            );
+            this._lastRender = 0;
+            this._minFrameMs = this.isLowPerf ? 33 : 0; // ~30fps on mobile to save battery & CPU
+
+            this.renderer = new THREE.WebGLRenderer({
+                alpha: true,
+                antialias: !this.isLowPerf,
+                powerPreference: this.isLowPerf ? 'low-power' : 'high-performance',
+            });
+            this.renderer.setPixelRatio(this.isLowPerf ? 1 : Math.min(window.devicePixelRatio || 1, 2));
             this.renderer.setSize(w, h);
             this.container.innerHTML = '';
             this.container.appendChild(this.renderer.domElement);
@@ -105,7 +117,7 @@
             });
 
             // 4. 3D Circular Frequency-Reactive Waveform Ring
-            const waveCount = 72;
+            const waveCount = this.isLowPerf ? 36 : 72;
             const wavePos = new Float32Array(waveCount * 3);
             const waveGeo = new THREE.BufferGeometry();
             waveGeo.setAttribute('position', new THREE.BufferAttribute(wavePos, 3));
@@ -114,8 +126,8 @@
             this.waveLine = new THREE.LineLoop(waveGeo, this.waveMat);
             this.root.add(this.waveLine);
 
-            // 5. Glowing Particle Cloud
-            const pCount = 260;
+            // 5. Glowing Particle Cloud (scaled for mobile GPU/battery)
+            const pCount = this.isLowPerf ? 90 : 260;
             const pPos = new Float32Array(pCount * 3);
             for (let i = 0; i < pCount; i++) {
                 const theta = Math.random() * Math.PI * 2;
@@ -198,14 +210,16 @@
 
         _loop() {
             const tick = (now) => {
-                const t = now * 0.001;
-                const { avg, data } = this._sampleAudio();
-                this.smoothEnergy += (avg - this.smoothEnergy) * 0.22;
-                this.pulseBoost *= 0.92;
+                if (!this._minFrameMs || (now - this._lastRender >= this._minFrameMs)) {
+                    this._lastRender = now;
+                    const t = now * 0.001;
+                    const { avg, data } = this._sampleAudio();
+                    this.smoothEnergy += (avg - this.smoothEnergy) * 0.22;
+                    this.pulseBoost *= 0.92;
 
-                if (this.use3D) this._renderThree(t, this.smoothEnergy, data);
-                else this._renderFallback(t, this.smoothEnergy, data);
-
+                    if (this.use3D) this._renderThree(t, this.smoothEnergy, data);
+                    else this._renderFallback(t, this.smoothEnergy, data);
+                }
                 this.raf = requestAnimationFrame(tick);
             };
             this.raf = requestAnimationFrame(tick);

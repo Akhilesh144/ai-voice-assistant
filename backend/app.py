@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +18,7 @@ from services.search_service import search_web
 from services.system_service import get_system_status
 from services.tts_service import get_voices_catalog, resolve_voice, stream_speech, synthesize_speech
 from services.weather_service import get_weather
-from utils.command_processor import extract_visual_topic, needs_web_search, process_command, try_local_command
+from utils. command_processor import extract_visual_topic, needs_web_search, process_command, try_local_command
 
 app = FastAPI(title="JARVIS — AI Voice Assistant", version="4.0.0")
 
@@ -342,6 +342,41 @@ def api_delete_note(note_id: int):
 @app.delete("/api/notes")
 def api_clear_notes():
     return {"success": True, "cleared": notes_service.clear_notes()}
+
+
+@app.post("/api/stt")
+async def api_stt(request: Request, lang: str = "en-IN"):
+    """Server-side STT fallback for mobile/Firefox browsers (accepts raw WAV bytes)."""
+    import io
+    try:
+        raw = await request.body()
+        if not raw:
+            return JSONResponse({"success": False, "error": "Empty audio recording."}, status_code=400)
+        import speech_recognition as sr
+        r = sr.Recognizer()
+        with sr.AudioFile(io.BytesIO(raw)) as src:
+            audio_data = r.record(src)
+        text = r.recognize_google(audio_data, language=lang or "en-IN")
+        return {"success": True, "text": text}
+    except Exception:
+        return JSONResponse(
+            {"success": False, "error": "Could not transcribe audio. Please speak clearly and try again."},
+            status_code=422,
+        )
+
+
+@app.get("/manifest.json")
+def pwa_manifest():
+    return FileResponse(FRONTEND / "manifest.json", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def pwa_sw():
+    return FileResponse(
+        FRONTEND / "sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/")

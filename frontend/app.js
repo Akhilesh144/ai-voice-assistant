@@ -68,6 +68,130 @@
     let lbIndex = 0;
     let renderId = 0;
 
+    // Platform & Capability Detection
+    const UA = navigator.userAgent || '';
+    const IS_ANDROID = /android/i.test(UA);
+    const IS_IOS = /iphone|ipad|ipod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const IS_MOBILE = IS_ANDROID || IS_IOS || /mobile/i.test(UA);
+    const HAS_NATIVE_SR = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    let audioUnlocked = false;
+    let deferredInstallPrompt = null;
+    let fallbackRecActive = false;
+    let fallbackProcessor = null;
+    let fallbackSamples = [];
+    let fallbackTimer = null;
+
+    // Mobile App Deep Links / Android Intents (used on mobile instead of desktop Chrome extension)
+    const MOBILE_APPS = {
+        gmail: { androidPkg: 'com.google.android.gm', iosScheme: 'googlegmail://', web: 'https://mail.google.com' },
+        youtube: { androidPkg: 'com.google.android.youtube', iosScheme: 'youtube://', web: 'https://www.youtube.com' },
+        'google maps': { androidPkg: 'com.google.android.apps.maps', iosScheme: 'comgooglemaps://', web: 'https://maps.google.com' },
+        maps: { androidPkg: 'com.google.android.apps.maps', iosScheme: 'comgooglemaps://', web: 'https://maps.google.com' },
+        'google drive': { androidPkg: 'com.google.android.apps.docs', iosScheme: 'googledrive://', web: 'https://drive.google.com' },
+        drive: { androidPkg: 'com.google.android.apps.docs', iosScheme: 'googledrive://', web: 'https://drive.google.com' },
+        whatsapp: { androidPkg: 'com.whatsapp', iosScheme: 'whatsapp://', web: 'https://web.whatsapp.com' },
+        'whatsapp web': { androidPkg: 'com.whatsapp', iosScheme: 'whatsapp://', web: 'https://web.whatsapp.com' },
+        instagram: { androidPkg: 'com.instagram.android', iosScheme: 'instagram://', web: 'https://www.instagram.com' },
+        gemini: { androidPkg: 'com.google.android.apps.bard', iosScheme: 'https://gemini.google.com', web: 'https://gemini.google.com' },
+        'google gemini': { androidPkg: 'com.google.android.apps.bard', iosScheme: 'https://gemini.google.com', web: 'https://gemini.google.com' },
+        github: { androidPkg: 'com.github.android', iosScheme: 'https://github.com', web: 'https://github.com' },
+        linkedin: { androidPkg: 'com.linkedin.android', iosScheme: 'linkedin://', web: 'https://www.linkedin.com' },
+    };
+
+    function unlockAudio() {
+        if (audioUnlocked) return;
+        audioUnlocked = true;
+        try {
+            ensurePlaybackGraph();
+            if (playbackCtx && playbackCtx.state === 'suspended') playbackCtx.resume().catch(() => {});
+            const silent = playbackCtx.createBuffer(1, 1, 22050);
+            const src = playbackCtx.createBufferSource();
+            src.buffer = silent;
+            src.connect(playbackCtx.destination);
+            src.start(0);
+        } catch {}
+    }
+
+    function encodeWav(chunks, sampleRate) {
+        let total = 0;
+        for (const c of chunks) total += c.length;
+        const buffer = new ArrayBuffer(44 + total * 2);
+        const view = new DataView(buffer);
+        const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+        writeStr(0, 'RIFF'); view.setUint32(4, 36 + total * 2, true); writeStr(8, 'WAVE');
+        writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+        writeStr(36, 'data'); view.setUint32(40, total * 2, true);
+        let offset = 44;
+        for (const chunk of chunks) {
+            for (let i = 0; i < chunk.length; i++, offset += 2) {
+                const s = Math.max(-1, Math.min(1, chunk[i]));
+                view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+            }
+        }
+        return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    async function stopServerSttCapture(send = true) {
+        clearTimeout(fallbackTimer); fallbackTimer = null;
+        if (!fallbackRecActive) return;
+        fallbackRecActive = false;
+        if (fallbackProcessor) { try { fallbackProcessor.disconnect(); } catch {} fallbackProcessor = null; }
+        const samples = fallbackSamples;
+        fallbackSamples = [];
+        if (!send || !samples.length || !micCtx) { returnToStandby(); return; }
+        setState('thinking', 'TRANSCRIBING…');
+        try {
+            const wav = encodeWav(samples, micCtx.sampleRate);
+            const d = await (await fetch(`/api/stt?lang=${encodeURIComponent(getRecLang())}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'audio/wav' },
+                body: wav,
+            })).json();
+            if (d.success && d.text) sendMessage(d.text);
+            else { toast(d.error || 'Could not transcribe audio.', 'err'); returnToStandby(); }
+        } catch {
+            toast('Transcription failed. Check connection.', 'err');
+            returnToStandby();
+        }
+    }
+
+    async function startServerSttCapture() {
+        const ok = await ensureMicStream();
+        if (!ok || !micCtx || !micStream) {
+            toast('Microphone access denied (HTTPS required on mobile).', 'err');
+            setState('idle'); return;
+        }
+        fallbackSamples = [];
+        fallbackRecActive = true;
+        setState('listening', 'RECORDING… TAP MIC OR WAIT');
+        playSfx('activate');
+        const src = micCtx.createMediaStreamSource(micStream);
+        fallbackProcessor = micCtx.createScriptProcessor(4096, 1, 1);
+        fallbackProcessor.onaudioprocess = e => {
+            if (fallbackRecActive) fallbackSamples.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        };
+        src.connect(fallbackProcessor);
+        fallbackProcessor.connect(micCtx.destination);
+        fallbackTimer = setTimeout(() => stopServerSttCapture(true), 8000);
+    }
+
+    function buildMobileLaunchInfo(act) {
+        const webUrl = act.url || '';
+        const key = (act.query || act.label || '').toLowerCase().trim();
+        const app = MOBILE_APPS[key];
+        if (IS_ANDROID && app?.androidPkg && webUrl) {
+            const stripped = webUrl.replace(/^https?:\/\//, '');
+            const intentUrl = `intent://${stripped}#Intent;scheme=https;package=${app.androidPkg};S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+            return { appUrl: intentUrl, webUrl, label: act.label || key || 'App' };
+        }
+        if (IS_IOS && app?.iosScheme) {
+            return { appUrl: app.iosScheme, webUrl: app.web || webUrl, label: act.label || key || 'App' };
+        }
+        return { appUrl: webUrl, webUrl, label: act.label || 'Website' };
+    }
+
     // Multilingual Wake & Stop Regexes
     const WAKE_RE = /\b(?:hey|hi|ok|okay|he|a|yo)\s*(?:jarvis|jarves|javis|jervis|jarvish|jarvas)\b|\bjarvis\b|హే\s*జార్విస్|ఓయ్\s*జార్విస్|జార్విస్|हे\s*जार्विस|जार्विस|ஹே\s*ஜார்விஸ்|ಹೇ\s*ಜಾರ್ವಿಸ್/i;
     const STOP_RE = /\b(?:stop|stop jarvis|cancel|quiet)\b|ఆపు|స్టాప్|ఆపండి|रुको|रुक जाओ|நிறுத்து|ನಿಲ್ಲಿಸಿ|നിർത്തൂ|থামো|थांब|روکو|arrête|detente|stopp|止めて|멈춰/i;
@@ -1114,6 +1238,32 @@
         }
         if (data.browser_action) {
             const act = data.browser_action;
+            // On mobile devices, NEVER call desktop Chrome extension APIs!
+            if (IS_MOBILE) {
+                if (act.type === 'open_or_switch' || act.type === 'open_url') {
+                    const info = buildMobileLaunchInfo(act);
+                    const reply = `Tap below to open ${info.label} on your device:`;
+                    const m = { role: 'assistant', content: reply, ts: Date.now() };
+                    conversation.push(m);
+                    const dom = appendMessageDOM(m);
+                    const card = document.createElement('div');
+                    card.className = 'app-launch-card';
+                    if (info.appUrl && info.appUrl !== info.webUrl) {
+                        card.insertAdjacentHTML('beforeend', `<a class="app-launch-btn" href="${esc(info.appUrl)}" rel="noopener">Open ${esc(info.label)} App ↗</a>`);
+                    }
+                    if (info.webUrl) {
+                        card.insertAdjacentHTML('beforeend', `<a class="app-launch-btn secondary" href="${esc(info.webUrl)}" target="_blank" rel="noopener noreferrer">Open in Browser ↗</a>`);
+                    }
+                    dom.bubble.appendChild(card);
+                    enqueueSpeech(reply);
+                    returnToStandby();
+                    return;
+                }
+                const mobileMsg = 'Tab switching and page control require the desktop Chrome extension. On mobile, use "Open [app name]" for deep links.';
+                const m = { role: 'assistant', content: mobileMsg, ts: Date.now() };
+                conversation.push(m); appendMessageDOM(m); enqueueSpeech(mobileMsg); returnToStandby();
+                return;
+            }
             if (data.confirm_required) {
                 const ok = await askConfirm(`${data.response}\n\nProceed?`);
                 if (!ok) {
@@ -1288,8 +1438,15 @@
     }
 
     function toggleListen() {
-        if (state === 'listening') interruptAndStop(true);
-        else startCommandListening();
+        unlockAudio();
+        if (fallbackRecActive) { stopServerSttCapture(true); return; }
+        if (state === 'listening') { interruptAndStop(true); return; }
+        if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+            toast('Microphone requires HTTPS on mobile devices.', 'err');
+            return;
+        }
+        if (HAS_NATIVE_SR) startCommandListening();
+        else startServerSttCapture();
     }
 
     function init() {
@@ -1336,7 +1493,7 @@
         if ($('chatStopBtn')) $('chatStopBtn').onclick = () => interruptAndStop(true);
         updateWakeUi();
 
-        $('sendBtn').onclick = () => { const v = $('inputBox').value; $('inputBox').value = ''; $('inputBox').style.height = 'auto'; sendMessage(v); };
+        $('sendBtn').onclick = () => { unlockAudio(); const v = $('inputBox').value; $('inputBox').value = ''; $('inputBox').style.height = 'auto'; sendMessage(v); };
         $('inputBox').oninput = () => { $('inputBox').style.height = 'auto'; $('inputBox').style.height = Math.min($('inputBox').scrollHeight, 90) + 'px'; };
         $('inputBox').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('sendBtn').click(); } };
 
@@ -1406,6 +1563,34 @@
                 if (e.key === 'ArrowLeft') $('lbPrev').click();
             }
         });
+
+        // Register PWA Service Worker & Install Prompt
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js').catch(() => {});
+        }
+        window.addEventListener('beforeinstallprompt', e => {
+            e.preventDefault();
+            deferredInstallPrompt = e;
+            $('installBtn')?.classList.remove('hidden');
+        });
+        if ($('installBtn')) {
+            $('installBtn').onclick = async () => {
+                if (!deferredInstallPrompt) return;
+                deferredInstallPrompt.prompt();
+                await deferredInstallPrompt.userChoice;
+                deferredInstallPrompt = null;
+                $('installBtn').classList.add('hidden');
+            };
+        }
+
+        // Online / Offline indicator
+        const syncOnline = () => $('offlineBanner')?.classList.toggle('hidden', navigator.onLine);
+        window.addEventListener('online', syncOnline);
+        window.addEventListener('offline', syncOnline);
+        syncOnline();
+
+        // Hide desktop extension button hint on mobile
+        if (IS_MOBILE && $('envTask')) $('envTask').textContent = 'Mobile Deep-Links: READY';
 
         window.postMessage({ source: 'JARVIS_APP', type: 'PING', id: 0 }, window.location.origin);
         fetch('/api/warmup').catch(() => {});
