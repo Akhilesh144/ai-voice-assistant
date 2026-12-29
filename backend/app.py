@@ -16,7 +16,7 @@ from services.image_search_service import search_images
 from services import notes_service
 from services.search_service import search_web
 from services.system_service import get_system_status
-from services.tts_service import get_voices_catalog, stream_speech, synthesize_speech
+from services.tts_service import get_voices_catalog, resolve_voice, stream_speech, synthesize_speech
 from services.weather_service import get_weather
 from utils.command_processor import extract_visual_topic, needs_web_search, process_command, try_local_command
 
@@ -194,27 +194,34 @@ def api_search(q: str):
 
 
 @app.get("/api/tts/voices")
-def api_tts_voices():
-    return {"success": True, "voices": get_voices_catalog()}
+async def api_tts_voices():
+    catalog = await get_voices_catalog()
+    return {"success": True, "voices": catalog}
 
 
 @app.get("/api/tts/stream")
-def api_tts_stream(
+async def api_tts_stream(
     text: str,
     lang: str = "en",
     voice: str = "",
-    gender: str = "",
+    gender: str = "Male",
     rate: float = 1.0,
     pitch: float = 1.0,
 ):
-    """True low-latency streaming MP3 audio endpoint."""
+    """True low-latency streaming MP3 audio endpoint with accurate gender headers."""
     clean = (text or "").strip()[:2000]
     if not clean:
         return JSONResponse({"success": False, "error": "Empty text"}, status_code=400)
+    chosen, gender_matched = await resolve_voice(lang=lang, voice_id=voice, gender=gender)
     return StreamingResponse(
-        stream_speech(clean, lang=lang, voice=voice, gender=gender, rate=rate, pitch=pitch),
+        stream_speech(clean, lang=lang, voice=chosen, gender=gender, rate=rate, pitch=pitch),
         media_type="audio/mpeg",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+            "X-Voice-Used": chosen,
+            "X-Voice-Gender-Matched": "true" if gender_matched else "false",
+        },
     )
 
 
@@ -240,11 +247,11 @@ def voice():
 @app.post("/api/tts/synthesize")
 async def api_tts_synthesize(body: TtsReq):
     try:
-        audio_bytes = await synthesize_speech(
+        audio_bytes, chosen, gender_matched = await synthesize_speech(
             text=body.text,
             lang=body.lang,
             voice=body.voice,
-            gender=body.gender,
+            gender=body.gender or "Male",
             rate=body.rate,
             pitch=body.pitch,
         )
@@ -253,7 +260,11 @@ async def api_tts_synthesize(body: TtsReq):
         return Response(
             content=audio_bytes,
             media_type="audio/mpeg",
-            headers={"Cache-Control": "no-store"},
+            headers={
+                "Cache-Control": "no-store",
+                "X-Voice-Used": chosen,
+                "X-Voice-Gender-Matched": "true" if gender_matched else "false",
+            },
         )
     except Exception as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=502)

@@ -19,7 +19,7 @@
     <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
 
-    <link rel="stylesheet" href="/static/styles.css?v=9">
+    <link rel="stylesheet" href="/static/styles.css?v=10">
 </head>
 
 <body>
@@ -298,7 +298,14 @@
             </div>
             <div class="modal-body">
                 <div class="field">
-                    <label for="setVoice">Neural Voice (Male / Female)</label>
+                    <label for="setGender">Preferred Voice Gender</label>
+                    <select id="setGender">
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="setVoice">Neural Voice (Dynamic)</label>
                     <div class="row-gap">
                         <select id="setVoice"></select>
                         <button class="hud-sm-btn" id="previewVoiceBtn" type="button">Preview</button>
@@ -374,8 +381,8 @@
 
     <div class="toasts" id="toasts" aria-live="polite"></div>
 
-    <script defer src="/static/jarvis3d.js?v=9"></script>
-    <script defer src="/static/app.js?v=9"></script>
+    <script defer src="/static/jarvis3d.js?v=10"></script>
+    <script defer src="/static/app.js?v=10"></script>
 </body>
 
 </html>

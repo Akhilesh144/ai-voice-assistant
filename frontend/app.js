@@ -1,10 +1,11 @@
 (() => {
     const $ = id => document.getElementById(id);
 
-    const SETTINGS_KEY = 'jarvis_settings_v8';
+    const SETTINGS_KEY = 'jarvis_settings_v10';
     const defaultSettings = {
         city: 'Hyderabad',
         lang: 'auto',
+        voiceGender: 'Male',
         voice: '',
         silenceMs: 1500,
         rate: 1.05,
@@ -575,19 +576,40 @@
         if (!ttsActive) pumpTtsQueue();
     }
 
+    function pickBrowserVoice(shortLang, wantGender) {
+        if (!('speechSynthesis' in window)) return { voice: null, matchedGender: false };
+        const voices = speechSynthesis.getVoices() || [];
+        const langPool = voices.filter(v => v.lang.toLowerCase().startsWith(shortLang.toLowerCase()));
+        if (!langPool.length) return { voice: null, matchedGender: false };
+
+        const maleHints = /\b(male|man|boy|david|mark|daniel|george|ryan|andrew|prabhat|mohan|madhur|valluvar|gagan|midhun|bashkar|manohar|salman|henri|alvaro|conrad|keita|injoon|rishi|aaron|alex|fred|tom|thomas|lee)\b/i;
+        const femaleHints = /\b(female|woman|girl|zira|susan|aria|sonia|neerja|shruti|swara|pallavi|sapna|sobhana|tanishaa|aarohi|gul|denise|elvira|katja|nanami|sunhi|samantha|karen|moira|veena|lekha|tessa|fiona|victoria)\b/i;
+
+        const targetRe = wantGender === 'Male' ? maleHints : femaleHints;
+        const oppositeRe = wantGender === 'Male' ? femaleHints : maleHints;
+
+        const exact = langPool.find(v => targetRe.test(v.name));
+        if (exact) return { voice: exact, matchedGender: true };
+
+        const neutral = langPool.find(v => !oppositeRe.test(v.name));
+        if (neutral) return { voice: neutral, matchedGender: false };
+
+        return { voice: null, matchedGender: false };
+    }
+
     async function playOneSentence(text, myTtsGen) {
         const shortLang = detectShortLang(text);
+        const wantGender = settings.voiceGender || 'Male';
         const preferredVoice = (settings.voice && settings.voice.startsWith(shortLang + '-')) ? settings.voice : '';
 
-        // 1. True low-latency streaming MP3 via GET /api/tts/stream with tight 1.5s TTFB budget!
-        //    If the neural speech endpoint stalls (common 5-8s spikes), fall back immediately to
-        //    zero-latency local speechSynthesis so voice playback never lags behind text.
+        // 1. Streaming Neural TTS via GET /api/tts/stream (honors BOTH language & selected gender!)
         try {
             ensurePlaybackGraph();
             const params = new URLSearchParams({
                 text,
                 lang: shortLang,
                 voice: preferredVoice,
+                gender: wantGender,
                 rate: String(Number(settings.rate) || 1.05),
                 pitch: String(Number(settings.pitch) || 1.0),
             });
@@ -603,13 +625,12 @@
                     if (ttsAudio) ttsAudio.onplaying = ttsAudio.onended = ttsAudio.onerror = null;
                     resolve(ok);
                 };
-                // Abort slow neural TTS handshake so user never waits 5-8s in silence
                 const ttfbTimer = setTimeout(() => {
                     if (!started) {
                         try { ttsAudio.pause(); ttsAudio.removeAttribute('src'); ttsAudio.load(); } catch {}
                         finish(false);
                     }
-                }, 1500);
+                }, 2600);
 
                 ttsAudio.onplaying = () => {
                     started = true;
@@ -629,11 +650,20 @@
             if (myTtsGen !== ttsGen) return;
         }
 
-        // 2. Fallback to browser speechSynthesis if streaming endpoint fails
+        // 2. Browser speechSynthesis fallback — NEVER silently pick opposite gender!
         if (!('speechSynthesis' in window) || myTtsGen !== ttsGen) return;
+        const { voice: picked, matchedGender } = pickBrowserVoice(shortLang, wantGender);
+        if (!picked) {
+            toast(`No ${wantGender.toLowerCase()} browser voice available for ${shortLang.toUpperCase()}.`, 'err');
+            return;
+        }
+        if (!matchedGender) {
+            toast(`Using nearest browser voice (exact ${wantGender.toLowerCase()} voice unavailable offline).`, 'err');
+        }
         await new Promise(resolve => {
             const u = new SpeechSynthesisUtterance(text);
-            u.lang = shortLang === 'en' ? 'en-IN' : shortLang;
+            u.voice = picked;
+            u.lang = picked.lang || (shortLang === 'en' ? 'en-IN' : shortLang);
             u.rate = Number(settings.rate) || 1.05;
             u.pitch = Number(settings.pitch) || 1.0;
             u.volume = Number(settings.volume ?? 1.0);
@@ -1005,6 +1035,18 @@
     }
 
     async function handleLocalResult(data) {
+        if (data.voice_preference) {
+            const vp = data.voice_preference;
+            if (vp.gender) settings.voiceGender = vp.gender;
+            if (vp.lang) settings.lang = vp.lang;
+            settings.voice = ''; // clear explicit voice so gender+lang resolves cleanly
+            saveSettings();
+            if ($('setGender')) $('setGender').value = settings.voiceGender;
+            if ($('langSelect')) $('langSelect').value = settings.lang;
+            populateVoiceSelect();
+            toast(`VOICE: ${settings.voiceGender.toUpperCase()} (${(settings.lang || 'auto').toUpperCase()})`);
+            playSfx('done');
+        }
         if (data.image_query) {
             const msg = { role: 'assistant', content: data.response, ts: Date.now() };
             conversation.push(msg);
@@ -1147,7 +1189,7 @@
 
     function populateVoiceSelect() {
         const sel = $('setVoice');
-        sel.innerHTML = '<option value="">Auto (match detected language)</option>';
+        sel.innerHTML = `<option value="">Auto (${settings.voiceGender || 'Male'} · match language)</option>`;
         const short = settings.lang === 'auto' ? '' : settings.lang.split('-')[0];
         const entries = short && voiceCatalog[short] ? [[short, voiceCatalog[short]]] : Object.entries(voiceCatalog);
         entries.forEach(([code, list]) => {
@@ -1193,6 +1235,7 @@
         $('envTask').textContent = 'Extension: not detected';
 
         $('langSelect').value = settings.lang;
+        if ($('setGender')) $('setGender').value = settings.voiceGender || 'Male';
         $('setCity').value = settings.city;
         $('setSilence').value = settings.silenceMs / 1000;
         $('silenceVal').textContent = (settings.silenceMs / 1000).toFixed(1);
@@ -1267,6 +1310,15 @@
         $('closeSettingsBtn').onclick = () => $('settingsModal').classList.add('hidden');
         $('settingsModal').onclick = e => { if (e.target === $('settingsModal')) $('settingsModal').classList.add('hidden'); };
 
+        if ($('setGender')) {
+            $('setGender').onchange = e => {
+                settings.voiceGender = e.target.value;
+                settings.voice = '';
+                saveSettings();
+                populateVoiceSelect();
+                toast(`VOICE GENDER: ${settings.voiceGender.toUpperCase()}`);
+            };
+        }
         $('setVoice').onchange = e => { settings.voice = e.target.value; saveSettings(); };
         $('setCity').onchange = e => { settings.city = e.target.value.trim() || 'Hyderabad'; saveSettings(); refreshWeather(); };
         $('setSilence').oninput = e => { settings.silenceMs = Math.round(Number(e.target.value) * 1000); $('silenceVal').textContent = Number(e.target.value).toFixed(1); saveSettings(); };

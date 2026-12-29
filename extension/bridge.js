@@ -1,14 +1,15 @@
-// JARVIS Browser Control Bridge — content script on local and deployed JARVIS pages
-// Forwards window.postMessage requests from the JARVIS web app to background.js
+// J.A.R.V.I.S. Browser Control Bridge — Content script
+// Securely relays messages between allowed web origins (localhost & Vercel) and background.js
 
 window.addEventListener('message', (event) => {
   if (event.source !== window) return;
+  if (event.origin !== window.location.origin) return;
   const msg = event.data;
   if (!msg || msg.source !== 'JARVIS_APP') return;
 
   if (msg.type === 'PING') {
     window.postMessage(
-      { source: 'JARVIS_EXTENSION', type: 'PONG', version: '1.0.0', id: msg.id },
+      { source: 'JARVIS_EXTENSION', type: 'PONG', version: '2.0.0', id: msg.id },
       window.location.origin
     );
     return;
@@ -28,10 +29,9 @@ window.addEventListener('message', (event) => {
   });
 });
 
-// Announce presence immediately and after DOM loads
 function announce() {
   window.postMessage(
-    { source: 'JARVIS_EXTENSION', type: 'READY', version: '1.0.0' },
+    { source: 'JARVIS_EXTENSION', type: 'READY', version: '2.0.0' },
     window.location.origin
   );
 }

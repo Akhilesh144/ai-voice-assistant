@@ -150,6 +150,56 @@ def needs_web_search(text: str) -> bool:
     return bool(_LIVE_INFO_RE.search(text or ""))
 
 
+_ORDINALS = {
+    "first": 1, "1st": 1, "one": 1,
+    "second": 2, "2nd": 2, "two": 2,
+    "third": 3, "3rd": 3, "three": 3,
+    "fourth": 4, "4th": 4, "four": 4,
+    "fifth": 5, "5th": 5, "five": 5,
+    "sixth": 6, "6th": 6, "six": 6,
+    "seventh": 7, "7th": 7, "seven": 7,
+    "eighth": 8, "8th": 8, "eight": 8,
+    "ninth": 9, "9th": 9, "nine": 9,
+    "tenth": 10, "10th": 10, "ten": 10,
+}
+
+_LANG_NAME_TO_CODE = {
+    "english": ("en", "en-IN", "English"),
+    "telugu": ("te", "te-IN", "Telugu"),
+    "hindi": ("hi", "hi-IN", "Hindi"),
+    "tamil": ("ta", "ta-IN", "Tamil"),
+    "kannada": ("kn", "kn-IN", "Kannada"),
+    "malayalam": ("ml", "ml-IN", "Malayalam"),
+    "bengali": ("bn", "bn-IN", "Bengali"),
+    "marathi": ("mr", "mr-IN", "Marathi"),
+    "urdu": ("ur", "ur-IN", "Urdu"),
+    "french": ("fr", "fr-FR", "French"),
+    "spanish": ("es", "es-ES", "Spanish"),
+    "german": ("de", "de-DE", "German"),
+    "japanese": ("ja", "ja-JP", "Japanese"),
+    "korean": ("ko", "ko-KR", "Korean"),
+}
+
+
+def _parse_voice_pref_command(t: str) -> Optional[dict]:
+    """Detect voice gender and/or language switch commands."""
+    want_gender = None
+    if re.search(r"\b(male|man|boy)\b", t) and re.search(r"\b(voice|speak|talk|change|switch|use)\b", t):
+        want_gender = "Male"
+    elif re.search(r"\b(female|woman|girl|lady)\b", t) and re.search(r"\b(voice|speak|talk|change|switch|use)\b", t):
+        want_gender = "Female"
+
+    want_lang = None
+    for name, info in _LANG_NAME_TO_CODE.items():
+        if re.search(rf"\b{name}\b", t) and re.search(r"\b(speak|talk|switch|change|use|voice|respond|reply|in)\b", t):
+            want_lang = info
+            break
+
+    if not want_gender and not want_lang:
+        return None
+    return {"gender": want_gender, "lang": want_lang}
+
+
 def try_local_command(
     text: str,
     default_city: str = "",
@@ -158,6 +208,28 @@ def try_local_command(
     """Handle instant local/browser commands without calling Gemini. Returns None if AI should handle it."""
     raw = text.strip()
     t = raw.lower().rstrip("?.!")
+
+    # Voice Gender / Language Switching Commands
+    if vp := _parse_voice_pref_command(t):
+        pref = {}
+        parts = []
+        if vp["lang"]:
+            short, locale, label = vp["lang"]
+            pref["lang"] = locale
+            pref["short_lang"] = short
+            parts.append(label)
+        if vp["gender"]:
+            pref["gender"] = vp["gender"]
+            parts.append(f"{vp['gender'].lower()} voice")
+        if vp["lang"] and vp["lang"][0] == "te":
+            reply = (
+                "సరే, ఇకపై నేను తెలుగులో పురుష స్వరంతో మాట్లాడతాను."
+                if vp["gender"] == "Male"
+                else ("సరే, ఇకపై నేను తెలుగులో స్త్రీ స్వరంతో మాట్లాడతాను." if vp["gender"] == "Female" else "సరే, ఇకపై నేను తెలుగులో మాట్లాడతాను.")
+            )
+        else:
+            reply = f"Voice updated to {' with '.join(parts)}."
+        return _r(reply, "voice_settings", voice_preference=pref)
 
     # Greetings (English + Indian languages)
     if t in {"hi", "hello", "hey", "hey jarvis", "hello jarvis", "hi jarvis", "good morning", "good afternoon", "good evening", "jarvis"}:
@@ -173,20 +245,29 @@ def try_local_command(
     if t in {"नमस्ते", "हेलो", "जार्विस"}:
         return _r("नमस्ते! मैं जार्विस हूँ। मैं आपकी कैसे मदद कर सकता हूँ?", "greeting")
 
-    # Browser Extension Control Commands
-    if re.search(r"\b(list|show|what)\s+(?:open\s+)?tabs\b|^tabs$", t):
-        return _r("Checking your open browser tabs.", "browser", browser_action={"type": "list_tabs"})
+    # Browser Extension Control Commands (always fresh across ALL windows)
+    if re.search(r"\b(list|show|what)\s+(?:all\s+)?(?:open\s+)?tabs\b|^tabs$|^all tabs$", t):
+        return _r("Checking all open browser tabs.", "browser", browser_action={"type": "list_tabs"})
     if t in {"new tab", "open new tab", "open a new tab"}:
         return _r("Opening a new tab.", "browser", browser_action={"type": "new_tab"})
-    if re.search(r"^(?:switch to |go to )?next tab$", t):
+    if re.search(r"\b(?:switch to |go to |focus )?(?:the )?(?:other|next|another) (?:browser )?window\b", t):
+        return _r("Switching to the other browser window.", "browser", browser_action={"type": "switch_window"})
+    if re.search(r"\b(?:switch to |go to |open )?(?:the )?tab (?:i )?(?:haven'?t|have not|never) (?:opened|visited|activated)(?: yet)?\b|\bunvisited tab\b|\bunloaded tab\b", t):
+        return _r("Looking for an unvisited tab.", "browser", browser_action={"type": "switch_tab", "mode": "unvisited"})
+    if re.search(r"^(?:switch to |go to )?(?:the )?next tab$", t):
         return _r("Switching to the next tab.", "browser", browser_action={"type": "switch_tab", "direction": "next"})
-    if re.search(r"^(?:switch to |go to )?(?:previous|prev|last) tab$", t):
+    if re.search(r"^(?:switch to |go to )?(?:the )?(?:previous|prev|last) tab$", t):
         return _r("Switching to the previous tab.", "browser", browser_action={"type": "switch_tab", "direction": "prev"})
-    if m := re.search(r"^(?:switch to |go to )tab\s+#?(\d+)$", t):
+    if m := re.search(r"^(?:switch to |go to )(?:the )?(\w+)\s+tab$", t):
+        if m[1] in _ORDINALS:
+            num = _ORDINALS[m[1]]
+            return _r(f"Switching to tab {num}.", "browser", browser_action={"type": "switch_tab", "index": num})
+    if m := re.search(r"^(?:switch to |go to )(?:the )?tab\s+#?(\d+)$", t):
         return _r(f"Switching to tab {m[1]}.", "browser", browser_action={"type": "switch_tab", "index": int(m[1])})
-    if m := re.search(r"^(?:switch to |go to )(?:tab\s+)?(.+?)(?:\s+tab)?$", t):
-        if "tab" in t:
-            return _r(f"Switching to tab matching '{m[1]}'.", "browser", browser_action={"type": "switch_tab", "query": m[1].strip()})
+    if m := re.search(r"^(?:switch to |go to )(?:the )?(?:tab\s+)?(.+?)(?:\s+tab)?$", t):
+        target = m[1].strip()
+        if target and target not in {"the", "other"}:
+            return _r(f"Switching to {target}.", "browser", browser_action={"type": "switch_tab", "query": target})
     if t in {"close tab", "close this tab", "close current tab"}:
         return _r("Closing the current tab.", "browser", browser_action={"type": "close_tab"}, confirm_required=True)
     if m := re.search(r"^close tab\s+(.+)$", t):
